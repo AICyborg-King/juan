@@ -1,0 +1,136 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {userId}
+    // Fields:
+    //   - uid: string (required) - Firebase Auth UID
+    //   - email: string (required) - User email
+    //   - displayName: string (optional) - User display name
+    //   - role: string (required) - 'admin' or 'user'
+    //   - createdAt: string (required) - ISO 8601 date string
+    //
+    // Collection: events
+    // Document ID: {eventId}
+    // Fields:
+    //   - title: string (required)
+    //   - description: string (required)
+    //   - date: string (required) - ISO 8601 date string
+    //   - location: string (required)
+    //   - imageUrl: string (optional)
+    //   - createdAt: string (required) - ISO 8601 date string
+    //   - createdBy: string (required) - UID of creator
+    //
+    // Collection: sermons
+    // Document ID: {sermonId}
+    // Fields:
+    //   - title: string (required)
+    //   - speaker: string (required)
+    //   - date: string (required) - ISO 8601 date string
+    //   - videoUrl: string (optional)
+    //   - description: string (optional)
+    //   - createdAt: string (required) - ISO 8601 date string
+    //   - createdBy: string (required) - UID of creator
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+          (request.auth.token.email == "adedamolaisrael4777@gmail.com" && request.auth.token.email_verified == true));
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidDateString(dateStr) {
+      return dateStr is string && dateStr.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*Z?$");
+    }
+
+    function isValidUser(data) {
+      return hasOnlyAllowedFields(['uid', 'email', 'displayName', 'role', 'createdAt']) &&
+             data.uid is string && data.uid.size() > 0 && data.uid.size() < 100 &&
+             data.email is string && isValidEmail(data.email) &&
+             (!('displayName' in data) || (data.displayName is string && data.displayName.size() < 100)) &&
+             data.role in ['admin', 'user'] &&
+             isValidDateString(data.createdAt);
+    }
+
+    function isValidEvent(data) {
+      return hasOnlyAllowedFields(['title', 'description', 'date', 'location', 'imageUrl', 'createdAt', 'createdBy']) &&
+             data.title is string && data.title.size() > 0 && data.title.size() < 200 &&
+             data.description is string && data.description.size() > 0 && data.description.size() < 5000 &&
+             isValidDateString(data.date) &&
+             data.location is string && data.location.size() > 0 && data.location.size() < 200 &&
+             (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() < 1000)) &&
+             isValidDateString(data.createdAt) &&
+             data.createdBy is string && data.createdBy.size() > 0 && data.createdBy.size() < 100;
+    }
+
+    function isValidSermon(data) {
+      return hasOnlyAllowedFields(['title', 'speaker', 'date', 'videoUrl', 'description', 'createdAt', 'createdBy']) &&
+             data.title is string && data.title.size() > 0 && data.title.size() < 200 &&
+             data.speaker is string && data.speaker.size() > 0 && data.speaker.size() < 100 &&
+             isValidDateString(data.date) &&
+             (!('videoUrl' in data) || (data.videoUrl is string && data.videoUrl.size() < 1000)) &&
+             (!('description' in data) || (data.description is string && data.description.size() < 5000)) &&
+             isValidDateString(data.createdAt) &&
+             data.createdBy is string && data.createdBy.size() > 0 && data.createdBy.size() < 100;
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isAuthenticated() && isValidUser(request.resource.data) &&
+                    ((isOwner(userId) && request.resource.data.role == 'user') || isAdmin()) &&
+                    request.resource.data.uid == request.auth.uid;
+      allow update: if isAuthenticated() && isValidUser(request.resource.data) &&
+                    ((isOwner(userId) && request.resource.data.role == resource.data.role) || isAdmin()) &&
+                    request.resource.data.uid == resource.data.uid &&
+                    request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin();
+    }
+
+    match /events/{eventId} {
+      allow read: if true; // Publicly readable
+      allow create: if isAdmin() && isValidEvent(request.resource.data) && request.resource.data.createdBy == request.auth.uid;
+      allow update: if isAdmin() && isValidEvent(request.resource.data) &&
+                    request.resource.data.createdBy == resource.data.createdBy &&
+                    request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin();
+    }
+
+    match /sermons/{sermonId} {
+      allow read: if true; // Publicly readable
+      allow create: if isAdmin() && isValidSermon(request.resource.data) && request.resource.data.createdBy == request.auth.uid;
+      allow update: if isAdmin() && isValidSermon(request.resource.data) &&
+                    request.resource.data.createdBy == resource.data.createdBy &&
+                    request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin();
+    }
+  }
+}
